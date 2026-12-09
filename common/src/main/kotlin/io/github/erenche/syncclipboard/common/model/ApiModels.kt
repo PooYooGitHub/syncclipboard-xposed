@@ -42,9 +42,11 @@ data class ServerConfig(
     val bucketName: String? = null,
     /** S3 对象 key 前缀（仅 S3 类型） */
     val objectPrefix: String? = null,
-    /** S3 是否使用路径风格寻址（仅 S3 类型） */
-    val forcePathStyle: Boolean = false
-)
+    /** 旧配置未指定 S3 寻址方式时，自定义端点继续使用路径风格。 */
+    val forcePathStyle: Boolean? = null
+) {
+    fun usesS3PathStyle(): Boolean = forcePathStyle ?: url.isNotBlank()
+}
 
 /**
  * 服务器信息

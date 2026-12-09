@@ -92,7 +92,7 @@ class ServerApi(private val server: ServerConfig) {
 
     /**
      * 下载 S3 文件到指定路径（SigV4 签名，与引擎 S3Client 逻辑一致）。
-     * 对象 key 为 {objectPrefix}/file/{fileName}；配置了 URL 即视为自定义端点 -> path style。
+     * 对象 key 为 {objectPrefix}/file/{fileName}。
      */
     fun downloadFileS3(fileName: String, destFile: File): File? {
         return try {
@@ -102,16 +102,14 @@ class ServerApi(private val server: ServerConfig) {
             val secretKey = server.password ?: return null
 
             val baseUrl = server.url.trimEnd('/')
-            // URL 为空时使用 AWS 默认 endpoint + virtual-hosted 寻址（与引擎 S3Client 一致）
-            val isCustomEndpoint = baseUrl.isNotBlank()
+            // URL 为空时使用 AWS 默认端点。
             val endpoint = URI(baseUrl.ifBlank { "https://s3.$region.amazonaws.com" })
             val scheme = endpoint.scheme
             val host = endpoint.host
             val port = endpoint.port
             val portSuffix = if (port > 0) ":$port" else ""
 
-            // 与引擎一致：配置了 URL 即视为自定义端点 -> path style 寻址
-            val pathStyle = server.forcePathStyle || isCustomEndpoint
+            val pathStyle = server.usesS3PathStyle()
 
             val prefix = (server.objectPrefix ?: "").replace('\\', '/').trim('/')
             val relative = "file/$fileName"
@@ -122,11 +120,7 @@ class ServerApi(private val server: ServerConfig) {
 
             val canonicalPath = if (pathStyle) "/$bucket/$encodedKey" else "/$encodedKey"
             val hostHeader = if (pathStyle) "$host$portSuffix" else "$bucket.$host$portSuffix"
-            val url = if (pathStyle) {
-                "$scheme://$host$portSuffix/$bucket/$encodedKey"
-            } else {
-                "$scheme://$bucket.$host$portSuffix/$encodedKey"
-            }
+            val url = "$scheme://$hostHeader$canonicalPath"
 
             // ─── SigV4 签名（GET、UNSIGNED-PAYLOAD） ───
             val now = Date()

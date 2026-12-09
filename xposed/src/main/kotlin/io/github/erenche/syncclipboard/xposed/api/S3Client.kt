@@ -43,9 +43,10 @@ class S3Client(
     private val region: String,
     private val bucketName: String,
     private val objectPrefix: String? = null,
-    private val forcePathStyle: Boolean = false,
+    private val forcePathStyle: Boolean = !serviceUrl.isNullOrBlank(),
     private val accessKeyId: String,
-    private val secretAccessKey: String
+    private val secretAccessKey: String,
+    httpClient: HttpClient? = null
 ) : SyncClipboardApi {
 
     companion object {
@@ -64,11 +65,7 @@ class S3Client(
             ?: "https://s3.$region.amazonaws.com")
     )
 
-    /** 是否为自定义端点（非 AWS 默认 S3） */
-    private val isCustomEndpoint: Boolean = !serviceUrl.isNullOrBlank()
-
-    private val client = HttpClient(OkHttp) {
-    }
+    private val client = httpClient ?: HttpClient(OkHttp)
 
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = false }
 
@@ -103,13 +100,13 @@ class S3Client(
      */
     private suspend fun sendSignedRequest(
         method: HttpMethod,
-        objectKey: String,
+        objectKey: String?,
         queryString: String = "",
         body: Any? = null,
         contentType: String? = null
     ): HttpResponse {
         // 构建完整对象 key（含 prefix）
-        val fullKey = buildObjectKey(objectKey)
+        val fullKey = objectKey?.let(::buildObjectKey).orEmpty()
         // 编码路径（逐段编码，保留 /）
         val encodedKey = encodeS3Key(fullKey)
 
@@ -119,28 +116,23 @@ class S3Client(
         val port = baseEndpoint.port
         val portSuffix = if (port > 0) ":$port" else ""
 
-        val pathStyle = forcePathStyle || isCustomEndpoint
-
         // canonicalPath: 签名用的路径（path style 含 bucketName，virtual hosted 不含）
-        val canonicalPath = if (pathStyle) {
+        val canonicalPath = if (forcePathStyle) {
             "/$bucketName/$encodedKey"
         } else {
             "/$encodedKey"
         }
 
         // host header: virtual hosted style 包含 bucketName
-        val hostHeader = if (pathStyle) {
+        val hostHeader = if (forcePathStyle) {
             "$host$portSuffix"
         } else {
             "$bucketName.$host$portSuffix"
         }
 
         // 请求 URL
-        val url = if (pathStyle) {
-            "$scheme://$host$portSuffix/$bucketName/$encodedKey"
-        } else {
-            "$scheme://$bucketName.$host$portSuffix/$encodedKey"
-        } + if (queryString.isNotBlank()) "?$queryString" else ""
+        val url = "$scheme://$hostHeader$canonicalPath" +
+            if (queryString.isNotBlank()) "?$queryString" else ""
 
         // 时间戳
         val now = Date()
@@ -334,12 +326,17 @@ class S3Client(
      * 与 C# S3Adapter.TestConnectionAsync 一致。
      */
     override suspend fun testConnection() {
-        val prefix = buildObjectKey("") + "/"
-        val encodedPrefix = java.net.URLEncoder.encode(prefix, "UTF-8").replace("+", "%20")
-        val queryString = "list-type=2&prefix=$encodedPrefix&max-keys=1"
+        val prefix = buildObjectKey("")
+        val queryString = buildString {
+            append("list-type=2&max-keys=1")
+            if (prefix.isNotEmpty()) {
+                val encodedPrefix = java.net.URLEncoder.encode("$prefix/", "UTF-8").replace("+", "%20")
+                append("&prefix=").append(encodedPrefix)
+            }
+        }
         val response = sendSignedRequest(
             method = HttpMethod.Get,
-            objectKey = "",
+            objectKey = null,
             queryString = queryString
         )
         if (!response.status.isSuccess()) {

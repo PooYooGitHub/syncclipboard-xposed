@@ -43,7 +43,7 @@ object ClientFactory {
                     region = config.region ?: "us-east-1",
                     bucketName = config.bucketName!!,
                     objectPrefix = config.objectPrefix,
-                    forcePathStyle = config.forcePathStyle,
+                    forcePathStyle = config.usesS3PathStyle(),
                     accessKeyId = config.username!!,
                     secretAccessKey = config.password!!
                 )
